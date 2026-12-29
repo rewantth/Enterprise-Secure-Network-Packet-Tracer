@@ -79,7 +79,7 @@ graph LR
 
 ## Generate the configs
 
-`tools/netgen.py` reads the addressing and port tables in [network.yaml](network.yaml) and writes one IOS config per device into [configs/](configs/README.md), plus the diagram above. It needs Python 3.9 or newer.
+`tools/netgen.py` reads the addressing and port tables in [network.yaml](network.yaml) and writes one IOS config per device into [configs/](configs/README.md), plus the diagram above. It is tested with Python 3.12.
 
 ```powershell
 pip install -r requirements.txt
