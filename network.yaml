@@ -1,0 +1,223 @@
+# The reference design. tools/netgen.py turns this file into configs/*.txt and
+# the topology diagram in README.md. After editing, run:
+#
+#   python tools/netgen.py
+#
+# ACL rules may name things instead of repeating addresses:
+#   {HR}          the subnet of a VLAN, as address and wildcard mask
+#   {DNS-Server}  a server, as "host <address>"
+#   {INTERNAL}    the whole internal range
+
+site:
+  domain: securewave.local
+  internal_range: 192.168.0.0/16
+  repo_url: https://github.com/rewantth/Enterprise-Secure-Network-Packet-Tracer
+  banner: UNAUTHORIZED ACCESS TO SECUREWAVE SOLUTIONS NETWORK DEVICES IS PROHIBITED. ACCESS IS MONITORED.
+
+# Simulation passwords. They are public: never reuse them on real equipment.
+credentials:
+  enable_secret: SW-Enable-2026
+  admin_user: netadmin
+  admin_secret: SwaveAdmin2026
+  console_password: Console2026
+  aaa_key: SecureWaveAAA123
+
+roles:
+  dns_server: DNS-Server
+  aaa_server: AAA-Server
+  management_vlan: MANAGEMENT
+  unused_vlan: BLACK_HOLE_UNUSED
+  ssh_source_vlan: IT
+
+vlans:
+  - {id: 10, name: ADMIN, subnet: 192.168.10.0/24, dhcp: true}
+  - {id: 20, name: HR, subnet: 192.168.20.0/24, dhcp: true}
+  - {id: 30, name: IT, subnet: 192.168.30.0/24, dhcp: true}
+  - {id: 40, name: FINANCE, subnet: 192.168.40.0/24, dhcp: true}
+  - {id: 50, name: GUEST, subnet: 192.168.50.0/24, dhcp: true}
+  - {id: 60, name: DMZ_SERVERS, subnet: 192.168.60.0/24}
+  - {id: 99, name: MANAGEMENT, subnet: 192.168.99.0/24}
+  - {id: 999, name: BLACK_HOLE_UNUSED}
+
+# How many addresses at the bottom of each DHCP subnet are never leased.
+dhcp_reserved: 20
+
+servers:
+  DNS-Server: {ip: 192.168.60.10, vlan: DMZ_SERVERS}
+  Web-Server: {ip: 192.168.60.20, vlan: DMZ_SERVERS}
+  AAA-Server: {ip: 192.168.60.30, vlan: DMZ_SERVERS}
+
+router:
+  name: Edge-Router
+  config: edge-router.txt
+  router_id: 1.1.1.1
+  inside: {port: GigabitEthernet0/0, ip: 10.0.0.1/30}
+  outside: {port: GigabitEthernet0/1, ip: 203.0.113.2/30, next_hop: 203.0.113.1, peer: ISP-Router Gi0/0}
+  loopback: {port: Loopback99, ip: 192.168.99.254/32}
+
+core:
+  name: Core-SW
+  config: core-switch.txt
+  router_id: 2.2.2.2
+  uplink: {port: GigabitEthernet0/1, ip: 10.0.0.2/30}
+  fast_ethernet_ports: 24
+  other_unused_ports: [GigabitEthernet0/2]
+
+# Each access switch gets a trunk to the core. The VLANs allowed on the trunk
+# are worked out from its access ports, plus management and the unused VLAN.
+access_switches:
+  - name: Admin-SW
+    config: admin-switch.txt
+    management_ip: 192.168.99.11
+    core_port: FastEthernet0/1
+    uplink: FastEthernet0/24
+    ports:
+      - {port: FastEthernet0/1, device: Admin-PC1, vlan: ADMIN, max_mac: 2}
+      - {port: FastEthernet0/2, device: Admin-PC2, vlan: ADMIN, max_mac: 2}
+
+  - name: HR-SW
+    config: hr-switch.txt
+    management_ip: 192.168.99.12
+    core_port: FastEthernet0/2
+    uplink: FastEthernet0/24
+    ports:
+      - {port: FastEthernet0/1, device: HR-PC1, vlan: HR, max_mac: 2}
+      - {port: FastEthernet0/2, device: HR-PC2, vlan: HR, max_mac: 2}
+
+  - name: IT-SW
+    config: it-switch.txt
+    management_ip: 192.168.99.13
+    core_port: FastEthernet0/3
+    uplink: FastEthernet0/24
+    ports:
+      - {port: FastEthernet0/1, device: IT-PC1, vlan: IT, max_mac: 2}
+      - {port: FastEthernet0/2, device: IT-PC2, vlan: IT, max_mac: 2}
+
+  - name: Finance-SW
+    config: finance-switch.txt
+    management_ip: 192.168.99.14
+    core_port: FastEthernet0/4
+    uplink: FastEthernet0/24
+    ports:
+      - {port: FastEthernet0/1, device: Finance-PC1, vlan: FINANCE, max_mac: 2}
+      - {port: FastEthernet0/2, device: Finance-PC2, vlan: FINANCE, max_mac: 2}
+
+  - name: DMZ-Server-SW
+    config: dmz-switch.txt
+    management_ip: 192.168.99.15
+    core_port: FastEthernet0/5
+    uplink: FastEthernet0/24
+    ports:
+      - {port: FastEthernet0/1, device: DNS-Server, vlan: DMZ_SERVERS, max_mac: 1}
+      - {port: FastEthernet0/2, device: Web-Server, vlan: DMZ_SERVERS, max_mac: 1}
+      - {port: FastEthernet0/4, device: AAA-Server, vlan: DMZ_SERVERS, max_mac: 1}
+      # A higher limit: several wireless clients bridge through the access point.
+      - {port: FastEthernet0/3, device: Guest-AP, vlan: GUEST, max_mac: 10}
+
+# Extended ACLs, applied inbound on the gateway of the named VLAN.
+# Rule order matters. A "remark" line is copied to the device.
+acls:
+  - name: ADMIN_IN
+    vlan: ADMIN
+    rules:
+      - remark DHCP client traffic
+      - permit udp any eq bootpc any eq bootps
+      - remark Admin can access HR, IT, Finance, and DMZ, but not device management
+      - deny ip {ADMIN} {MANAGEMENT}
+      - permit ip {ADMIN} {HR}
+      - permit ip {ADMIN} {IT}
+      - permit ip {ADMIN} {FINANCE}
+      - permit ip {ADMIN} {DMZ_SERVERS}
+      - permit ip {ADMIN} any
+
+  - name: HR_IN
+    vlan: HR
+    rules:
+      - remark DHCP client traffic
+      - permit udp any eq bootpc any eq bootps
+      - remark Allow return traffic to Admin and IT for approved initiated sessions
+      - permit icmp {HR} {ADMIN} echo-reply
+      - permit tcp {HR} {ADMIN} established
+      - permit icmp {HR} {IT} echo-reply
+      - permit tcp {HR} {IT} established
+      - remark HR can access approved DMZ services
+      - permit udp {HR} {DNS-Server} eq domain
+      - permit tcp {HR} {DNS-Server} eq domain
+      - permit tcp {HR} {Web-Server} eq www
+      - permit icmp {HR} {DMZ_SERVERS} echo
+      - remark HR is blocked from Finance, Management, and unnecessary internal networks
+      - deny ip {HR} {FINANCE}
+      - deny ip {HR} {MANAGEMENT}
+      - deny ip {HR} {ADMIN}
+      - deny ip {HR} {IT}
+      - deny ip {HR} {INTERNAL}
+      - permit ip {HR} any
+
+  - name: IT_IN
+    vlan: IT
+    rules:
+      - remark DHCP client traffic
+      - permit udp any eq bootpc any eq bootps
+      - remark IT administrators can reach all internal, DMZ, management, and optional internet destinations
+      - permit ip {IT} any
+
+  - name: FINANCE_IN
+    vlan: FINANCE
+    rules:
+      - remark DHCP client traffic
+      - permit udp any eq bootpc any eq bootps
+      - remark Allow return traffic to Admin and IT for approved initiated sessions
+      - permit icmp {FINANCE} {ADMIN} echo-reply
+      - permit tcp {FINANCE} {ADMIN} established
+      - permit icmp {FINANCE} {IT} echo-reply
+      - permit tcp {FINANCE} {IT} established
+      - remark Finance can access approved DMZ services
+      - permit udp {FINANCE} {DNS-Server} eq domain
+      - permit tcp {FINANCE} {DNS-Server} eq domain
+      - permit tcp {FINANCE} {Web-Server} eq www
+      - permit icmp {FINANCE} {DMZ_SERVERS} echo
+      - remark Finance is not a general-purpose source network
+      - deny ip {FINANCE} {HR}
+      - deny ip {FINANCE} {GUEST}
+      - deny ip {FINANCE} {MANAGEMENT}
+      - deny ip {FINANCE} {ADMIN}
+      - deny ip {FINANCE} {IT}
+      - deny ip {FINANCE} {INTERNAL}
+      - permit ip {FINANCE} any
+
+  - name: GUEST_IN
+    vlan: GUEST
+    rules:
+      - remark DHCP client traffic
+      - permit udp any eq bootpc any eq bootps
+      - remark Guest can access only approved DMZ DNS and Web services
+      - permit udp {GUEST} {DNS-Server} eq domain
+      - permit tcp {GUEST} {DNS-Server} eq domain
+      - permit tcp {GUEST} {Web-Server} eq www
+      - remark Block Guest from all internal and management networks
+      - deny ip {GUEST} {INTERNAL}
+      - deny ip {GUEST} 10.0.0.0 0.255.255.255
+      - permit ip {GUEST} any
+
+  - name: DMZ_IN
+    vlan: DMZ_SERVERS
+    rules:
+      - remark DMZ service replies are allowed, but DMZ initiation into internal VLANs is blocked
+      - permit udp {DNS-Server} eq domain {INTERNAL}
+      - permit tcp {DNS-Server} eq domain {INTERNAL}
+      - permit tcp {Web-Server} eq www {INTERNAL}
+      - permit udp {AAA-Server} eq 1812 {MANAGEMENT}
+      - permit udp {AAA-Server} eq 1813 {MANAGEMENT}
+      - permit tcp {AAA-Server} eq 49 {MANAGEMENT}
+      - permit icmp {DMZ_SERVERS} {INTERNAL} echo-reply
+      - deny ip {DMZ_SERVERS} {INTERNAL}
+      - permit ip {DMZ_SERVERS} any
+
+  - name: MGMT_IN
+    vlan: MANAGEMENT
+    rules:
+      - remark Permit SSH response traffic from management devices toward IT administrators
+      - permit tcp {MANAGEMENT} eq 22 {IT}
+      - permit icmp {MANAGEMENT} {IT} echo-reply
+      - deny ip {MANAGEMENT} {INTERNAL}
+      - permit ip {MANAGEMENT} any
